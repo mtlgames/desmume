@@ -69,7 +69,11 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 #endif
 
-- (id)initWithWindowNibName:(NSString *)windowNibName emuControlDelegate:(EmuControllerDelegate *)theEmuController
+- (id)initWithWindowNibName:(NSString *)windowNibName
+		 emuControlDelegate:(EmuControllerDelegate *)theEmuController
+			 viewProperties:(const ClientDisplayPresenterProperties &)cdpp
+			isMinSizeNormal:(BOOL)isMinSizeNormal
+		 isShowingStatusBar:(BOOL)isShowingStatusBar
 {
 	self = [super initWithWindowNibName:windowNibName];
 	if (self == nil)
@@ -82,29 +86,19 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	assignedScreen = nil;
 	masterWindow = nil;
 	
-	// These need to be initialized first since there are dependencies on these.
-	_localViewProps.normalWidth = GPU_FRAMEBUFFER_NATIVE_WIDTH;
-	_localViewProps.normalHeight = GPU_FRAMEBUFFER_NATIVE_HEIGHT * 2.0;
-	_localViewProps.clientWidth = _localViewProps.normalWidth;
-	_localViewProps.clientHeight = _localViewProps.normalHeight;
-	_localViewProps.rotation = 0.0;
-	_localViewProps.viewScale = 1.0;
-	_localViewProps.gapScale = 0.0;
-	_localViewProps.gapDistance = DS_DISPLAY_UNSCALED_GAP * _localViewProps.gapScale;
-	_localViewProps.mode = ClientDisplayMode_Dual;
-	_localViewProps.layout = ClientDisplayLayout_Vertical;
-	_localViewProps.order = ClientDisplayOrder_MainFirst;
+	_localViewProps = cdpp;
+	ClientDisplayPresenter::CalculateViewPropertiesWithAllScalars(_localViewProps, cdpp.screenScale, cdpp.clientScale);
 	
-	_localViewScale = _localViewProps.viewScale;
-	_localRotation = 0.0;
-	_minDisplayViewSize = NSMakeSize(_localViewProps.clientWidth, _localViewProps.clientHeight + _localViewProps.gapDistance);
-	_isMinSizeNormal = YES;
-	_statusBarHeight = WINDOW_STATUS_BAR_HEIGHT;
+	_localScreenScale = cdpp.screenScale;
+	_localRotation = (cdpp.rotation == 0.0) ? 0.0 : 360.0 - cdpp.rotation;
+	_isMinSizeNormal = isMinSizeNormal;
+	_statusBarHeight = (isShowingStatusBar) ? WINDOW_STATUS_BAR_HEIGHT : 0;
 	_isUpdatingDisplayScaleValueOnly = NO;
-	_canUseMavericksFullScreen = IsOSXVersionSupported(10, 9, 0);
-	_masterWindowScale = 1.0;
-	_masterWindowFrame = NSMakeRect(0.0, 0.0, _localViewProps.clientWidth, _localViewProps.clientHeight + _localViewProps.gapDistance);
-	_masterStatusBarState = NO;
+	_canUseModernFullScreen = IsOSXVersionSupported(10, 7, 0);
+	
+	_masterWindowScale = _localScreenScale;
+	_masterWindowFrame = NSMakeRect(0.0, 0.0, _localViewProps.viewportLogicalWidth, _localViewProps.viewportLogicalHeight + _statusBarHeight);
+	_masterStatusBarState = isShowingStatusBar;
 	
 	[[NSNotificationCenter defaultCenter] addObserver:self
 											 selector:@selector(respondToScreenChange:)
@@ -139,7 +133,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	// 2. Resize the window as a result of setting displayScale
 	//
 	// Use the _isUpdatingDisplayScaleValueOnly flag to control this property's behavior.
-	_localViewScale = s;
+	_localScreenScale = s;
 	
 	if (!_isUpdatingDisplayScaleValueOnly)
 	{
@@ -150,7 +144,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (double) displayScale
 {
-	return _localViewScale;
+	return _localScreenScale;
 }
 
 - (void) setDisplayRotation:(double)angleDegrees
@@ -168,7 +162,8 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	
 	// Convert angle to clockwise-direction degrees (left-handed Cartesian coordinate system).
 	_localRotation = newAngleDegrees;
-	_localViewProps.rotation = 360.0 - _localRotation;
+	_localViewProps.rotation = (newAngleDegrees == 0.0) ? 0.0 : 360.0 - newAngleDegrees;
+	ClientDisplayPresenter::CalculateViewPropertiesWithScreenScalarOnly(_localViewProps, _localScreenScale);
 	
 	// Set the minimum content size for the window, since this will change based on rotation.
 	[self setIsMinSizeNormal:[self isMinSizeNormal]];
@@ -181,15 +176,14 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	else
 	{
 		// Resize the window.
-		NSWindow *theWindow = [self window];
-		const NSSize oldBounds = [theWindow frame].size;
+		const NSSize oldBounds = [masterWindow frame].size;
 		[self resizeWithTransform];
-		const NSSize newBounds = [theWindow frame].size;
+		const NSSize newBounds = [masterWindow frame].size;
 		
 		// If the window size didn't change, it is possible that the old and new rotation angles
 		// are 180 degrees offset from each other. In this case, we'll need to force the
 		// display view to update itself.
-		if (oldBounds.width == newBounds.width && oldBounds.height == newBounds.height)
+		if ( (oldBounds.width == newBounds.width) && (oldBounds.height == newBounds.height) )
 		{
 			MacDisplayViewOutput *dvo = [[self view] displayViewOutput];
 			dvo->CommitPresenterProperties(_localViewProps, true);
@@ -208,7 +202,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	                                ( ((_localViewProps.mode == ClientDisplayMode_Main) || (_localViewProps.mode == ClientDisplayMode_Touch)) && (displayModeID == ClientDisplayMode_Dual) );
 	_localViewProps.mode = (ClientDisplayMode)displayModeID;
 	
-	ClientDisplayPresenter::CalculateNormalSize((ClientDisplayMode)displayModeID, (ClientDisplayLayout)[self displayOrientation], [self displayGap], _localViewProps.normalWidth, _localViewProps.normalHeight);
+	ClientDisplayPresenter::CalculateViewPropertiesWithScreenScalarOnly(_localViewProps, _localScreenScale);
 	[self setIsMinSizeNormal:[self isMinSizeNormal]];
 	
 	if (![self isFullScreen] && willModeChangeSize)
@@ -231,7 +225,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 {
 	_localViewProps.layout = (ClientDisplayLayout)theOrientation;
 	
-	ClientDisplayPresenter::CalculateNormalSize((ClientDisplayMode)[self displayMode], (ClientDisplayLayout)theOrientation, [self displayGap], _localViewProps.normalWidth, _localViewProps.normalHeight);
+	ClientDisplayPresenter::CalculateViewPropertiesWithScreenScalarOnly(_localViewProps, _localScreenScale);
 	[self setIsMinSizeNormal:[self isMinSizeNormal]];
 	
 	if ([self displayMode] == ClientDisplayMode_Dual)
@@ -269,7 +263,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 - (void) setDisplayGap:(double)gapScalar
 {
 	_localViewProps.gapScale = gapScalar;
-	ClientDisplayPresenter::CalculateNormalSize((ClientDisplayMode)[self displayMode], (ClientDisplayLayout)[self displayOrientation], gapScalar, _localViewProps.normalWidth, _localViewProps.normalHeight);
+	ClientDisplayPresenter::CalculateViewPropertiesWithScreenScalarOnly(_localViewProps, _localScreenScale);
 	[self setIsMinSizeNormal:[self isMinSizeNormal]];
 	
 	if ([self displayMode] == ClientDisplayMode_Dual)
@@ -320,20 +314,18 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 - (void) setIsMinSizeNormal:(BOOL)theState
 {
 	_isMinSizeNormal = theState;
-	_minDisplayViewSize.width = _localViewProps.normalWidth;
-	_minDisplayViewSize.height = _localViewProps.normalHeight;
+	
+	// Set the minimum content size, keeping the display rotation in mind.
+	double unscaledRotatedMinWidth  = _localViewProps.screenUnscaledRotatedWidth;
+	double unscaledRotatedMinHeight = _localViewProps.screenUnscaledRotatedHeight;
 	
 	if (!_isMinSizeNormal)
 	{
-		_minDisplayViewSize.width /= 4.0;
-		_minDisplayViewSize.height /= 4.0;
+		unscaledRotatedMinWidth  /= 4.0;
+		unscaledRotatedMinHeight /= 4.0;
 	}
 	
-	// Set the minimum content size, keeping the display rotation in mind.
-	double transformedMinWidth = _minDisplayViewSize.width;
-	double transformedMinHeight = _minDisplayViewSize.height;
-	ClientDisplayPresenter::ConvertNormalToTransformedBounds(1.0, _localViewProps.rotation, transformedMinWidth, transformedMinHeight);
-	[[self window] setContentMinSize:NSMakeSize(transformedMinWidth, transformedMinHeight + _statusBarHeight)];
+	[masterWindow setContentMinSize:NSMakeSize(unscaledRotatedMinWidth, unscaledRotatedMinHeight + _statusBarHeight)];
 }
 
 - (BOOL) isMinSizeNormal
@@ -343,43 +335,52 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (void) setIsShowingStatusBar:(BOOL)showStatusBar
 {
-	NSRect frameRect = [masterWindow frame];
-	
 	if (showStatusBar)
 	{
-		_statusBarHeight = WINDOW_STATUS_BAR_HEIGHT;
-		frameRect.size.height += WINDOW_STATUS_BAR_HEIGHT;
-		
-		NSRect screenFrame = [[masterWindow screen] visibleFrame];
-		if (frameRect.size.height > screenFrame.size.height)
+		if (_statusBarHeight < WINDOW_STATUS_BAR_HEIGHT)
 		{
-			NSRect windowContentRect = [[masterWindow contentView] bounds];
-			double widthToHeightRatio = windowContentRect.size.width / windowContentRect.size.height;
-			windowContentRect.size.height -= frameRect.size.height - screenFrame.size.height;
-			windowContentRect.size.width = windowContentRect.size.height * widthToHeightRatio;
+			_statusBarHeight = WINDOW_STATUS_BAR_HEIGHT;
 			
-			frameRect.size.height = screenFrame.size.height;
-			frameRect.size.width = windowContentRect.size.width;			
-		}
-		else
-		{
-			frameRect.origin.y -= WINDOW_STATUS_BAR_HEIGHT;
+			NSRect frameRect = [masterWindow frame];
+			frameRect.size.height += WINDOW_STATUS_BAR_HEIGHT;
+			
+			NSRect screenFrame = [[masterWindow screen] visibleFrame];
+			if (frameRect.size.height > screenFrame.size.height)
+			{
+				NSRect windowContentRect = [[masterWindow contentView] bounds];
+				double widthToHeightRatio = windowContentRect.size.width / windowContentRect.size.height;
+				windowContentRect.size.height -= frameRect.size.height - screenFrame.size.height;
+				windowContentRect.size.width = windowContentRect.size.height * widthToHeightRatio;
+				
+				frameRect.size.height = screenFrame.size.height;
+				frameRect.size.width = windowContentRect.size.width;
+			}
+			else
+			{
+				frameRect.origin.y -= WINDOW_STATUS_BAR_HEIGHT;
+			}
+			
+			[masterWindow setFrame:frameRect display:YES animate:NO];
 		}
 	}
 	else
 	{
-		_statusBarHeight = 0;
-		frameRect.origin.y += WINDOW_STATUS_BAR_HEIGHT;
-		frameRect.size.height -= WINDOW_STATUS_BAR_HEIGHT;
+		if (_statusBarHeight > 0)
+		{
+			_statusBarHeight = 0;
+			
+			NSRect frameRect = [masterWindow frame];
+			frameRect.origin.y += WINDOW_STATUS_BAR_HEIGHT;
+			frameRect.size.height -= WINDOW_STATUS_BAR_HEIGHT;
+			
+			[masterWindow setFrame:frameRect display:YES animate:NO];
+		}
 	}
-	
-	[[NSUserDefaults standardUserDefaults] setBool:showStatusBar forKey:@"DisplayView_ShowStatusBar"];
-	[masterWindow setFrame:frameRect display:YES animate:NO];
 }
 
 - (BOOL) isShowingStatusBar
 {
-	return !(_statusBarHeight == 0);
+	return (_statusBarHeight > 0);
 }
 
 #pragma mark Class Methods
@@ -387,6 +388,46 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 - (ClientDisplayPresenterProperties &) localViewProperties
 {
 	return _localViewProps;
+}
+
+- (void) setDisplayWindowByViewProperties:(const ClientDisplayPresenterProperties &)cdpp
+						  isMinSizeNormal:(BOOL)isMinSizeNormal
+					   isShowingStatusBar:(BOOL)isShowingStatusBar
+{
+	_localViewProps = cdpp;
+	_localScreenScale = cdpp.screenScale;
+	_localRotation  = (cdpp.rotation == 0.0) ? 0.0 : 360.0 - cdpp.rotation;
+	
+	_statusBarHeight = (isShowingStatusBar) ? WINDOW_STATUS_BAR_HEIGHT : 0;
+	
+	// Set the minimum content size.
+	_isMinSizeNormal = isMinSizeNormal;
+	
+	double unscaledRotatedMinWidth  = cdpp.screenUnscaledRotatedWidth;
+	double unscaledRotatedMinHeight = cdpp.screenUnscaledRotatedHeight;
+	
+	if (!isMinSizeNormal)
+	{
+		unscaledRotatedMinWidth  /= 4.0;
+		unscaledRotatedMinHeight /= 4.0;
+	}
+	
+	[masterWindow setContentMinSize:NSMakeSize(unscaledRotatedMinWidth, unscaledRotatedMinHeight + _statusBarHeight)];
+	
+	// Set the client size and resize the window.
+	const NSRect newWindowFrame = [self updateViewProperties];
+	const NSSize oldBounds = [masterWindow frame].size;
+	[masterWindow setFrame:newWindowFrame display:YES animate:NO];
+	const NSSize newBounds = [masterWindow frame].size;
+	
+	// Just because the window size didn't change doesn't mean that other view properties haven't
+	// changed. Assume that view properties were changed and force them to update, whether the
+	// window size changed or not.
+	if ( (oldBounds.width == newBounds.width) && (oldBounds.height == newBounds.height) )
+	{
+		MacDisplayViewOutput *dvo = [[self view] displayViewOutput];
+		dvo->CommitPresenterProperties(_localViewProps, true);
+	}
 }
 
 - (void) setDisplayMode:(ClientDisplayMode)mode
@@ -398,60 +439,38 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 		isMinSizeNormal:(BOOL)isMinSizeNormal
 	 isShowingStatusBar:(BOOL)isShowingStatusBar
 {
-	_statusBarHeight = (isShowingStatusBar) ? WINDOW_STATUS_BAR_HEIGHT : 0;
-	
-	_localViewScale = viewScale;
-	_localRotation = fmod(rotation, 360.0);
-	if (_localRotation < 0.0)
+	double cleanLocalRotation = fmod(rotation, 360.0);
+	if (cleanLocalRotation < 0.0)
 	{
-		_localRotation = 360.0 + _localRotation;
+		cleanLocalRotation = 360.0 + cleanLocalRotation;
 	}
 	
-	if (_localRotation == 360.0)
+	if (cleanLocalRotation == 360.0)
 	{
-		_localRotation = 0.0;
+		cleanLocalRotation = 0.0;
 	}
 	
-	_localViewProps.mode		= mode;
-	_localViewProps.layout		= layout;
-	_localViewProps.order		= order;
-	_localViewProps.viewScale	= _localViewScale;
-	_localViewProps.gapScale	= gapScale;
-	_localViewProps.gapDistance	= DS_DISPLAY_UNSCALED_GAP * gapScale;
-	_localViewProps.rotation	= 360.0 - _localRotation;
+	ClientDisplayPresenterProperties newViewProps;
+	newViewProps.mode        = mode;
+	newViewProps.layout      = layout;
+	newViewProps.order       = order;
+	newViewProps.gapScale    = gapScale;
+	newViewProps.rotation    = (cleanLocalRotation == 0.0) ? 0.0 : 360.0 - cleanLocalRotation;
+	newViewProps.clientScale = 1.0;
 	
-	ClientDisplayPresenter::CalculateNormalSize(mode, layout, gapScale, _localViewProps.normalWidth, _localViewProps.normalHeight);
-	
-	// Set the minimum content size.
-	_isMinSizeNormal = isMinSizeNormal;
-	_minDisplayViewSize.width = _localViewProps.normalWidth;
-	_minDisplayViewSize.height = _localViewProps.normalHeight;
-	
-	if (!_isMinSizeNormal)
+#if defined(MAC_OS_X_VERSION_10_7) && (MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_7)
+	// Set up the scaling factor to distinguish between Retina and non-Retina windows.
+	if ([[self window] respondsToSelector:@selector(backingScaleFactor)])
 	{
-		_minDisplayViewSize.width /= 4.0;
-		_minDisplayViewSize.height /= 4.0;
+		newViewProps.clientScale = [[self window] backingScaleFactor];
 	}
+#endif
 	
-	double transformedMinWidth = _minDisplayViewSize.width;
-	double transformedMinHeight = _minDisplayViewSize.height;
-	ClientDisplayPresenter::ConvertNormalToTransformedBounds(1.0, _localViewProps.rotation, transformedMinWidth, transformedMinHeight);
-	[[self window] setContentMinSize:NSMakeSize(transformedMinWidth, transformedMinHeight + _statusBarHeight)];
+	ClientDisplayPresenter::CalculateViewPropertiesWithAllScalars(newViewProps, viewScale, newViewProps.clientScale);
 	
-	// Set the client size and resize the window.
-	const NSRect newWindowFrame = [self updateViewProperties];
-	const NSSize oldBounds = [masterWindow frame].size;
-	[masterWindow setFrame:newWindowFrame display:YES animate:NO];
-	const NSSize newBounds = [masterWindow frame].size;
-	
-	// Just because the window size didn't change doesn't mean that other view properties haven't
-	// changed. Assume that view properties were changed and force them to update, whether the
-	// window size changed or not.
-	if (oldBounds.width == newBounds.width && oldBounds.height == newBounds.height)
-	{
-		MacDisplayViewOutput *dvo = [[self view] displayViewOutput];
-		dvo->CommitPresenterProperties(_localViewProps, true);
-	}
+	[self setDisplayWindowByViewProperties:newViewProps
+						   isMinSizeNormal:isMinSizeNormal
+						isShowingStatusBar:isShowingStatusBar];
 }
 
 - (void) setVideoPropertiesWithoutUpdateUsingPreferGPU:(BOOL)preferGPU
@@ -467,15 +486,6 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (void) setupUserDefaults
 {
-	[self setDisplayMode:(ClientDisplayMode)[[NSUserDefaults standardUserDefaults] integerForKey:@"DisplayView_Mode"]
-			   viewScale:([[NSUserDefaults standardUserDefaults] doubleForKey:@"DisplayView_Size"] / 100.0)
-				rotation:[[NSUserDefaults standardUserDefaults] doubleForKey:@"DisplayView_Rotation"]
-				  layout:(ClientDisplayLayout)[[NSUserDefaults standardUserDefaults] integerForKey:@"DisplayViewCombo_Orientation"]
-				   order:(ClientDisplayOrder)[[NSUserDefaults standardUserDefaults] integerForKey:@"DisplayViewCombo_Order"]
-				gapScale:([[NSUserDefaults standardUserDefaults] doubleForKey:@"DisplayViewCombo_Gap"] / 100.0)
-		 isMinSizeNormal:[self isMinSizeNormal]
-	  isShowingStatusBar:[[NSUserDefaults standardUserDefaults] boolForKey:@"DisplayView_ShowStatusBar"]];
-	
 	[[self view] setDisplayMainVideoSource:[[NSUserDefaults standardUserDefaults] integerForKey:@"DisplayView_DisplayMainVideoSource"]];
 	[[self view] setDisplayTouchVideoSource:[[NSUserDefaults standardUserDefaults] integerForKey:@"DisplayView_DisplayTouchVideoSource"]];
 	
@@ -505,36 +515,31 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (BOOL) masterStatusBarState
 {
-	return (![self isFullScreen] || !_canUseMavericksFullScreen) ? [self isShowingStatusBar] : _masterStatusBarState;
+	return (![self isFullScreen] || !_canUseModernFullScreen) ? [self isShowingStatusBar] : _masterStatusBarState;
 }
 
 - (NSRect) masterWindowFrame
 {
-	return (![self isFullScreen] || !_canUseMavericksFullScreen) ? [masterWindow frame] : _masterWindowFrame;
+	return (![self isFullScreen] || !_canUseModernFullScreen) ? [masterWindow frame] : _masterWindowFrame;
 }
 
 - (double) masterWindowScale
 {
-	return (![self isFullScreen] || !_canUseMavericksFullScreen) ? [self displayScale] : _masterWindowScale;
+	return (![self isFullScreen] || !_canUseModernFullScreen) ? [self displayScale] : _masterWindowScale;
 }
 
 - (NSRect) updateViewProperties
 {
 	// Get the maximum scalar size within drawBounds.
-	double checkWidth = _localViewProps.normalWidth;
-	double checkHeight = _localViewProps.normalHeight;
-	ClientDisplayPresenter::ConvertNormalToTransformedBounds(1.0, _localViewProps.rotation, checkWidth, checkHeight);
-	
-	const double maxViewScaleInHostScreen = [self maxViewScaleInHostScreen:checkWidth height:checkHeight];
-	if (_localViewScale > maxViewScaleInHostScreen)
+	const double maxViewScaleInHostScreen = [self maxViewScaleInHostScreen:_localViewProps.screenUnscaledRotatedWidth height:_localViewProps.screenUnscaledRotatedHeight];
+	if (_localScreenScale > maxViewScaleInHostScreen)
 	{
-		_localViewScale = maxViewScaleInHostScreen;
+		_localScreenScale = maxViewScaleInHostScreen;
 	}
 	
 	// Get the new bounds for the window's content view based on the transformed draw bounds.
-	double transformedWidth = _localViewProps.normalWidth;
-	double transformedHeight = _localViewProps.normalHeight;
-	ClientDisplayPresenter::ConvertNormalToTransformedBounds(_localViewScale, _localViewProps.rotation, transformedWidth, transformedHeight);
+	const double transformedWidth  = _localViewProps.screenUnscaledRotatedWidth  * _localScreenScale;
+	const double transformedHeight = _localViewProps.screenUnscaledRotatedHeight * _localScreenScale;
 	
 	// Get the center of the content view in screen coordinates.
 	const NSRect windowContentRect = [[masterWindow contentView] bounds];
@@ -559,18 +564,45 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	[masterWindow setFrame:newWindowFrame display:YES animate:NO];
 }
 
-- (double) maxViewScaleInHostScreen:(double)contentBoundsWidth height:(double)contentBoundsHeight
+- (double) maxViewScaleInHostScreen:(double)unscaledRotatedWidth height:(double)unscaledRotatedHeight
 {
-	// Determine the maximum scale based on the visible screen size (which
-	// doesn't include the menu bar or dock).
-	const NSRect screenFrame = [[NSScreen mainScreen] visibleFrame];
-	const NSRect windowFrame = [[self window] frameRectForContentRect:NSMakeRect(0.0, 0.0, contentBoundsWidth, contentBoundsHeight + _statusBarHeight)];
-	const NSSize visibleScreenBounds = { (screenFrame.size.width - (windowFrame.size.width - contentBoundsWidth)), (screenFrame.size.height - (windowFrame.size.height - contentBoundsHeight)) };
+	const NSScreen *windowScreen = [[self window] screen];
+	NSRect screenFrameVisible = [windowScreen visibleFrame];
 	
-	return ClientDisplayPresenter::GetMaxScalarWithinBounds(contentBoundsWidth, contentBoundsHeight, visibleScreenBounds.width, visibleScreenBounds.height);
+	// Account for the display notch, but only for macOS 12 Monterey and later.
+#if HAVE_OSAVAILABLE && defined(MAC_OS_VERSION_12_0) && (MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_VERSION_12_0)
+	if (@available(macOS 12.0, *))
+	{
+		// The following code technically shouldn't be necessary, since [NSScreen visibleFrame] should already
+		// fully account for the auxillary left and right areas. It is only being included here as a reference
+		// for when a complete implementation is written that takes advantage of the auxillary areas.
+		//    - rogerman, 10/22/2026
+		
+		const NSEdgeInsets safeAreaInsets = [windowScreen safeAreaInsets];
+		if (safeAreaInsets.top > 0.0)
+		{
+			const NSRect screenFrame = [windowScreen frame];
+			const NSRect auxTopLeftArea  = [windowScreen auxiliaryTopLeftArea];
+			const NSRect auxTopRightArea = [windowScreen auxiliaryTopRightArea];
+			const CGFloat auxHeight = (auxTopLeftArea.size.height > auxTopRightArea.size.height) ? auxTopLeftArea.size.height : auxTopRightArea.size.height;
+			
+			if (auxHeight > screenFrame.size.height - (screenFrameVisible.origin.y - screenFrame.origin.y) - screenFrameVisible.size.height)
+			{
+				screenFrameVisible.size.height = screenFrame.size.height - (screenFrameVisible.origin.y - screenFrame.origin.y) - auxHeight;
+			}
+		}
+	}
+#endif
+	
+	// Determine the maximum scale based on the visible screen size (which
+	// doesn't include the menu bar, dock, or display notch).
+	const NSRect windowFrame = [[self window] frameRectForContentRect:NSMakeRect(0.0, 0.0, unscaledRotatedWidth, unscaledRotatedHeight)];
+	const NSSize visibleScreenBounds = { (screenFrameVisible.size.width - (windowFrame.size.width - unscaledRotatedWidth)), (screenFrameVisible.size.height - (windowFrame.size.height - unscaledRotatedHeight + _statusBarHeight)) };
+	
+	return ClientDisplayPresenter::GetMaxScalarWithinBounds(unscaledRotatedWidth, unscaledRotatedHeight, visibleScreenBounds.width, visibleScreenBounds.height);
 }
 
-- (void) enterFullScreen
+- (void) enterLegacyFullScreen
 {
 	NSScreen *targetScreen = [masterWindow screen];
 	
@@ -579,7 +611,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	if (_screenMap.find(targetScreen) != _screenMap.end())
 	{
 		DisplayWindowController *currentFullScreenWindow = _screenMap[targetScreen];
-		[currentFullScreenWindow exitFullScreen];
+		[currentFullScreenWindow exitLegacyFullScreen];
 	}
 	
 	[[self window] orderOut:nil];
@@ -597,10 +629,13 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 																								   defer:NO
 																								  screen:targetScreen] autorelease];
 	[newFullScreenWindow setHasShadow:NO];
-	[view setFrame:screenRect];
-	[[newFullScreenWindow contentView] addSubview:view];
-	[newFullScreenWindow setInitialFirstResponder:view];
 	[newFullScreenWindow setDelegate:self];
+	[self setWindow:newFullScreenWindow];
+	
+	[view removeFromSuperviewWithoutNeedingDisplay];
+	[[newFullScreenWindow contentView] addSubview:view];
+	[view setFrame:screenRect];
+	_localScreenScale = _localViewProps.screenScale;
 	
 	// If the target screen is the main screen (index 0), then autohide the menu bar and dock.
 	if (targetScreen == [[NSScreen screens] objectAtIndex:0])
@@ -609,7 +644,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	}
 	
 	// Show the full screen window.
-	[self setWindow:newFullScreenWindow];
+	[newFullScreenWindow setInitialFirstResponder:view];
 	[newFullScreenWindow makeKeyAndOrderFront:self];
 	[newFullScreenWindow makeMainWindow];
 	[newFullScreenWindow display];
@@ -618,7 +653,7 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	_screenMap[targetScreen] = self;
 }
 
-- (void) exitFullScreen
+- (void) exitLegacyFullScreen
 {
 	_screenMap.erase([self assignedScreen]);
 	[self setAssignedScreen:nil];
@@ -631,14 +666,16 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	}
 	
 	[self setWindow:masterWindow];
+	[view removeFromSuperviewWithoutNeedingDisplay];
+	[[masterWindow contentView] addSubview:view];
 	[self resizeWithTransform];
 	
 	NSRect viewFrame = [[masterWindow contentView] frame];
 	viewFrame.size.height -= _statusBarHeight;
 	viewFrame.origin.y = _statusBarHeight;
-    
 	[view setFrame:viewFrame];
-	[[masterWindow contentView] addSubview:view];
+	_localScreenScale = _localViewProps.screenScale;
+	
     [masterWindow setInitialFirstResponder:view];
 	[masterWindow makeKeyAndOrderFront:self];
 	[masterWindow makeMainWindow];
@@ -659,39 +696,40 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (void) respondToScreenChange:(NSNotification *)aNotification
 {
-	if (_canUseMavericksFullScreen)
+	// This method only applies for displays in full screen mode. For displays in
+	// windowed mode, we don't need to do anything.
+	if (![self isFullScreen])
 	{
 		return;
 	}
+	
+	// We only need to handle this ourselves for legacy full screen.
+	// Full screen mode from later macOS can handle this stuff automatically.
+	if (_canUseModernFullScreen)
+	{
+		return;
+	}
+	
+	NSArray *screenList = [NSScreen screens];
+	
+	// If the assigned screen was disconnected, exit full screen mode. Hopefully, the
+	// window will automatically move onto an available screen.
+	if (![screenList containsObject:[self assignedScreen]])
+	{
+		[self exitLegacyFullScreen];
+	}
 	else
 	{
-		// This method only applies for displays in full screen mode. For displays in
-		// windowed mode, we don't need to do anything.
-		if (![self isFullScreen])
-		{
-			return;
-		}
+		// There are many other reasons that a screen change would occur, but the only
+		// other one we care about is a resolution change. Let's just assume that a
+		// resolution change occurred and resize the full screen window.
+		NSRect screenRect = [assignedScreen frame];
+		[[self window] setFrame:screenRect display:NO];
 		
-		NSArray *screenList = [NSScreen screens];
-		
-		// If the assigned screen was disconnected, exit full screen mode. Hopefully, the
-		// window will automatically move onto an available screen.
-		if (![screenList containsObject:[self assignedScreen]])
-		{
-			[self exitFullScreen];
-		}
-		else
-		{
-			// There are many other reasons that a screen change would occur, but the only
-			// other one we care about is a resolution change. Let's just assume that a
-			// resolution change occurred and resize the full screen window.
-			NSRect screenRect = [assignedScreen frame];
-			[[self window] setFrame:screenRect display:NO];
-			
-			screenRect.origin.x = 0.0;
-			screenRect.origin.y = 0.0;
-			[view setFrame:screenRect];
-		}
+		screenRect.origin.x = 0.0;
+		screenRect.origin.y = 0.0;
+		[view setFrame:screenRect];
+		_localScreenScale = _localViewProps.screenScale;
 	}
 }
 
@@ -774,18 +812,16 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 		[self setIsMinSizeNormal:YES];
 		
 		// Set the minimum content size, keeping the display rotation in mind.
-		double transformedMinWidth = _minDisplayViewSize.width;
-		double transformedMinHeight = _minDisplayViewSize.height;
-		ClientDisplayPresenter::ConvertNormalToTransformedBounds(1.0, _localViewProps.rotation, transformedMinWidth, transformedMinHeight);
-		transformedMinHeight += _statusBarHeight;
+		const double unscaledRotatedMinWidth  = _localViewProps.screenUnscaledRotatedWidth;
+		const double unscaledRotatedMinHeight = _localViewProps.screenUnscaledRotatedHeight + _statusBarHeight;
 		
 		// Resize the window if it's smaller than the minimum content size.
 		NSRect windowContentRect = [masterWindow contentRectForFrameRect:[masterWindow frame]];
-		if (windowContentRect.size.width < transformedMinWidth || windowContentRect.size.height < transformedMinHeight)
+		if (windowContentRect.size.width < unscaledRotatedMinWidth || windowContentRect.size.height < unscaledRotatedMinHeight)
 		{
 			// Prepare to resize.
 			NSRect oldFrameRect = [masterWindow frame];
-			windowContentRect.size = NSMakeSize(transformedMinWidth, transformedMinHeight);
+			windowContentRect.size = NSMakeSize(unscaledRotatedMinWidth, unscaledRotatedMinHeight);
 			NSRect newFrameRect = [masterWindow frameRectForContentRect:windowContentRect];
 			
 			// Keep the window centered when expanding the size.
@@ -800,13 +836,15 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (IBAction) toggleStatusBar:(id)sender
 {
-	[self setIsShowingStatusBar:([self isShowingStatusBar]) ? NO : YES];
+	const BOOL willShowStatusBar = ([self isShowingStatusBar]) ? NO : YES;
+	[self setIsShowingStatusBar:willShowStatusBar];
+	[[NSUserDefaults standardUserDefaults] setBool:willShowStatusBar forKey:@"DisplayView_ShowStatusBar"];
 }
 
 - (IBAction) toggleFullScreenDisplay:(id)sender
 {
 #if defined(MAC_OS_X_VERSION_10_7) && (MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_7)
-	if (_canUseMavericksFullScreen)
+	if (_canUseModernFullScreen)
 	{
 		[masterWindow toggleFullScreen:nil];
 	}
@@ -815,11 +853,11 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	{
 		if ([self isFullScreen])
 		{
-			[self exitFullScreen];
+			[self exitLegacyFullScreen];
 		}
 		else
 		{
-			[self enterFullScreen];
+			[self enterLegacyFullScreen];
 		}
 	}
 }
@@ -1312,31 +1350,57 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (void)windowDidLoad
 {
-	NSRect newViewFrameRect = NSMakeRect(0.0f, (CGFloat)_statusBarHeight, (CGFloat)_localViewProps.clientWidth, (CGFloat)_localViewProps.clientHeight);
-	NSView<CocoaDisplayViewProtocol> *newView = (NSView<CocoaDisplayViewProtocol> *)[[[CocoaDisplayView alloc] initWithFrame:newViewFrameRect] autorelease];
-	[self setView:newView];
-	
 	// Set up the master window that is associated with this window controller.
+	// The masterWindow object always refers to the original window in its
+	// floating window form.
+	//
+	// For modern fullscreen, masterWindow and [self window] are always the same.
+	// For legacy fullscreen, [self window] could refer to the secondary window
+	// that is created especially for full screen.
+	//
+	// In other words, masterWindow should refer specifically to the original
+	// floating window, and [self window] should refer to the current associated
+	// window (whether it is the original or the secondary full screen window).
 	[self setMasterWindow:[self window]];
 	[masterWindow setTitle:(NSString *)[[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"]];
-	[[masterWindow contentView] addSubview:newView];
-	[masterWindow setInitialFirstResponder:newView];
-	[[emuControl windowList] addObject:self];
-	[emuControl updateAllWindowTitles];
-	
-	[newView setupLayer];
-	[newView setInputManager:[emuControl inputManager]];
 	
 #if defined(MAC_OS_X_VERSION_10_7) && (MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_7)
-	if (_canUseMavericksFullScreen)
+	if (_canUseModernFullScreen)
 	{
 		[masterWindow setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
 	}
+	
+	// Set up the scaling factor to distinguish between Retina and non-Retina windows.
+	if ([[self window] respondsToSelector:@selector(backingScaleFactor)])
+	{
+		ClientDisplayPresenter::CalculateViewPropertiesWithClientScalarOnly(_localViewProps, (double)[[self window] backingScaleFactor]);
+	}
 #endif
+	
+	[[emuControl windowList] addObject:self];
+	[emuControl updateAllWindowTitles];
 	
 	// Set up some custom UI elements.
 	[microphoneGainMenuItem setView:microphoneGainControlView];
 	[outputVolumeMenuItem setView:outputVolumeControlView];
+	
+	// Second, we need to create the actual display view and attach it to the current window.
+	CocoaGraphicsController *graphicsController = (CocoaGraphicsController *)[[emuControl cdsGraphicsController] content];
+	
+	NSRect newViewFrameRect = NSMakeRect(0.0f, (CGFloat)_statusBarHeight, (CGFloat)_localViewProps.viewportLogicalWidth, (CGFloat)_localViewProps.viewportLogicalHeight);
+	NSView<CocoaDisplayViewProtocol> *newView = (NSView<CocoaDisplayViewProtocol> *)[[[CocoaDisplayView alloc] initWithFrame:newViewFrameRect] autorelease];
+	[self setView:newView];
+	[[[self window] contentView] addSubview:newView];
+	[[self window] setInitialFirstResponder:newView];
+	
+	[newView setupLayerWithViewProperties:_localViewProps
+					   graphicsController:graphicsController];
+	
+	[newView setInputManager:[emuControl inputManager]];
+	
+	[self setDisplayWindowByViewProperties:_localViewProps
+						   isMinSizeNormal:_isMinSizeNormal
+						isShowingStatusBar:(_statusBarHeight > 0)];
 	
 	// Setup default values per user preferences.
 	[self setupUserDefaults];
@@ -1380,14 +1444,11 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	const NSRect contentRect = [sender contentRectForFrameRect:frameRect];
 	
 	// Find the maximum scalar we can use for the display view, bounded by the content Rect.
-	double checkWidth = _localViewProps.normalWidth;
-	double checkHeight = _localViewProps.normalHeight;
-	ClientDisplayPresenter::ConvertNormalToTransformedBounds(1.0, _localViewProps.rotation, checkWidth, checkHeight);
 	const NSSize contentBounds = NSMakeSize(contentRect.size.width, contentRect.size.height - _statusBarHeight);
-	_localViewScale = ClientDisplayPresenter::GetMaxScalarWithinBounds(checkWidth, checkHeight, contentBounds.width, contentBounds.height);
+	_localScreenScale = ClientDisplayPresenter::GetMaxScalarWithinBounds(_localViewProps.screenUnscaledRotatedWidth, _localViewProps.screenUnscaledRotatedHeight, contentBounds.width, contentBounds.height);
 	
 	// Make a new content Rect with our max scalar, and convert it back to a frame Rect.
-	const NSRect finalContentRect = NSMakeRect(0.0f, 0.0f, checkWidth * _localViewScale, (checkHeight * _localViewScale) + _statusBarHeight);
+	const NSRect finalContentRect = NSMakeRect(0.0f, 0.0f, _localViewProps.screenUnscaledRotatedWidth * _localScreenScale, (_localViewProps.screenUnscaledRotatedHeight * _localScreenScale) + _statusBarHeight);
 	const NSRect finalFrameRect = [sender frameRectForContentRect:finalContentRect];
 	
 	// Set the final size based on our new frame Rect.
@@ -1396,15 +1457,11 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 
 - (void)windowDidResize:(NSNotification *)notification
 {
-	if ([self isFullScreen])
-	{
-		return;
-	}
-	
 	NSRect newContentFrame = [[[self window] contentView] bounds];
 	newContentFrame.origin.y = _statusBarHeight;
 	newContentFrame.size.height -= _statusBarHeight;
 	[view setFrame:newContentFrame];
+	_localScreenScale = _localViewProps.screenScale;
 }
 
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)window defaultFrame:(NSRect)newFrame
@@ -1435,14 +1492,11 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	const NSRect contentRect = [window contentRectForFrameRect:frameRect];
 	
 	// Find the maximum scalar we can use for the display view, bounded by the content Rect.
-	double checkWidth = _localViewProps.normalWidth;
-	double checkHeight = _localViewProps.normalHeight;
-	ClientDisplayPresenter::ConvertNormalToTransformedBounds(1.0, _localViewProps.rotation, checkWidth, checkHeight);
 	const NSSize contentBounds = NSMakeSize(contentRect.size.width, contentRect.size.height - _statusBarHeight);
-	const double maxS = ClientDisplayPresenter::GetMaxScalarWithinBounds(checkWidth, checkHeight, contentBounds.width, contentBounds.height);
+	const double maxS = ClientDisplayPresenter::GetMaxScalarWithinBounds(_localViewProps.screenUnscaledRotatedWidth, _localViewProps.screenUnscaledRotatedHeight, contentBounds.width, contentBounds.height);
 	
 	// Make a new content Rect with our max scalar, and convert it back to a frame Rect.
-	const NSRect finalContentRect = NSMakeRect(0.0f, 0.0f, checkWidth * maxS, (checkHeight * maxS) + _statusBarHeight);
+	const NSRect finalContentRect = NSMakeRect(0.0f, 0.0f, _localViewProps.screenUnscaledRotatedWidth * maxS, (_localViewProps.screenUnscaledRotatedHeight * maxS) + _statusBarHeight);
 	NSRect finalFrameRect = [window frameRectForContentRect:finalContentRect];
 	
 	if (isZooming)
@@ -1505,29 +1559,25 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	// displays. This feature requires Mac OS X v10.7 Lion or later.
 	
 #if defined(MAC_OS_X_VERSION_10_7) && (MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_7)
-	MacDisplayViewOutput *dvo = [[self view] displayViewOutput];
-	MacDisplayLayeredView *cdv = (MacDisplayLayeredView *)dvo->GetClientDisplayView();
-	CALayer<DisplayViewCALayer> *localLayer = cdv->GetCALayer();
-	
 	if ([[self window] respondsToSelector:@selector(backingScaleFactor)])
 	{
-		const double oldScaleFactor = dvo->GetScaleFactor();
+		MacDisplayViewOutput *dvo = [[self view] displayViewOutput];
+		MacDisplayLayeredView *cdv = (MacDisplayLayeredView *)dvo->GetClientDisplayView();
+		
+		const double oldScaleFactor = _localViewProps.clientScale;
 		const double newScaleFactor = [[self window] backingScaleFactor];
 		
 		if (newScaleFactor != oldScaleFactor)
 		{
-			ClientDisplayPresenterProperties &props = [self localViewProperties];
-			props.clientWidth  *= newScaleFactor / oldScaleFactor;
-			props.clientHeight *= newScaleFactor / oldScaleFactor;
-			[[self view] updateLayerPresenterProperties:props scaleFactor:newScaleFactor needFlush:NO];
+			ClientDisplayPresenter::CalculateViewPropertiesWithClientScalarOnly(_localViewProps, newScaleFactor);
 			
-			if ([localLayer isKindOfClass:[CAOpenGLLayer class]] && [localLayer respondsToSelector:@selector(setContentsScale:)])
+			CALayer<DisplayViewCALayer> *localLayer = cdv->GetCALayer();
+			if ([localLayer respondsToSelector:@selector(setContentsScale:)])
 			{
 				[localLayer setContentsScale:newScaleFactor];
 			}
 			
-			dvo->SetScaleFactor(newScaleFactor);
-			dvo->SetViewNeedsFlush();
+			[[self view] updateLayerPresenterProperties:_localViewProps needFlush:YES];
 		}
 	}
 #endif
@@ -1560,20 +1610,27 @@ static std::unordered_map<NSScreen *, DisplayWindowController *> _screenMap; // 
 	_masterWindowFrame = [masterWindow frame];
 	_masterStatusBarState = [self isShowingStatusBar];
 	[self setIsShowingStatusBar:NO];
-}
-
-- (void)windowDidEnterFullScreen:(NSNotification *)notification
-{
+	
+	// Add the screen that this window is on to the assigned screens list.
 	NSScreen *targetScreen = [masterWindow screen];
 	[self setAssignedScreen:targetScreen];
 	_screenMap[targetScreen] = self;
 }
 
+- (void)windowDidEnterFullScreen:(NSNotification *)notification
+{
+	// Always ensure that the view matches the window size when the window finishes entering full screen.
+	[view setFrame:[[[self window] contentView] bounds]];
+	_localScreenScale = _localViewProps.screenScale;
+}
+
 - (void)windowWillExitFullScreen:(NSNotification *)notification
 {
+	[self setIsShowingStatusBar:_masterStatusBarState];
+	
+	// Remove the screen that this window is on from the assigned screens list.
 	_screenMap.erase([self assignedScreen]);
 	[self setAssignedScreen:nil];
-	[self setIsShowingStatusBar:_masterStatusBarState];
 }
 
 #endif
