@@ -32,6 +32,8 @@
 #include "main.h"
 #include "OpenArchive.h"
 
+extern bool g_qaHeadless; // main.cpp: --headless
+
 #define MAX_RECENT_SCRIPTS 15
 char Recent_Scripts[MAX_RECENT_SCRIPTS][1024] = {0};
 
@@ -459,7 +461,9 @@ LRESULT CALLBACK LuaScriptProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 				r.left -= width2;
 			}
 
-			SetWindowPos(hDlg, NULL, r.left, r.top, NULL, NULL, SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
+			// QA fork: --headless never shows the console, not even for the moment before main.cpp hides it again
+			SetWindowPos(hDlg, NULL, r.left, r.top, NULL, NULL,
+				SWP_NOSIZE | SWP_NOZORDER | (g_qaHeadless ? SWP_NOACTIVATE : SWP_SHOWWINDOW));
 
 			LuaPerWindowInfo info;
 			{
