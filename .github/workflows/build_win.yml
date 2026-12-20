@@ -20,7 +20,9 @@ jobs:
         run: |
           SET CL=-Wno-c++11-narrowing
           msbuild 'desmume/src/frontend/windows/DeSmuME.sln' /p:configuration="Release" /p:platform=x64 /p:CL_cgthreads=1 /p:CLToolExe=clang-cl.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }  # pwsh: a failed msbuild otherwise passes the step
           msbuild 'desmume/src/frontend/headless/desmume-headless.vcxproj' /p:configuration="Release" /p:platform=x64 /p:CL_cgthreads=1 /p:CLToolExe=clang-cl.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }  # pwsh: a failed msbuild otherwise passes the step
           cmd /c desmume\src\frontend\windows\ci_postbuild.bat
 
       - name: Upload artifact
