@@ -60,7 +60,7 @@
 #include "Database.h"
 #include "frontend/modules/Disassembler.h"
 
-#if defined(HOST_WINDOWS) && !defined(TARGET_INTERFACE)
+#if defined(HOST_WINDOWS) && !defined(TARGET_INTERFACE) && !defined(QA_HEADLESS)
 #include "display.h"
 extern HWND DisViewWnd[2];
 #endif
@@ -1959,7 +1959,7 @@ static /*donotinline*/ std::pair<s32,s32> armInnerLoop(
 	while(timer < s32next && !sequencer.reschedule && execute)
 	{
 		// breakpoint handling
-		#if defined(HOST_WINDOWS) && !defined(TARGET_INTERFACE)
+		#if defined(HOST_WINDOWS) && !defined(TARGET_INTERFACE) && !defined(QA_HEADLESS)
 		const std::vector<u32> *breakpointList9 = NDS_ARM9.breakPoints;
 		for (int i = 0; i < breakpointList9->size(); ++i) {
 			if (NDS_ARM9.instruct_adr == (*breakpointList9)[i] && !NDS_ARM9.debugStep) {

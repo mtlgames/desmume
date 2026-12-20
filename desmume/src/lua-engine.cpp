@@ -3390,6 +3390,12 @@ DEFINE_LUA_FUNCTION(gui_savepng, "path[,whichScreen='both']")
 		if(!stricmp(str,"bottom"))
 			selectedScreen = 1;
 	}
+#ifdef QA_HEADLESS
+	extern bool qaSavePng(const char *path, int screen); // frontend/headless: no display path to read from
+	if(!qaSavePng(path, selectedScreen))
+		luaL_error(L, "gui.savepng: could not write %s", path);
+	return 0;
+#endif
 	restrict_to_screen(selectedScreen);
 
 	int width = curGuiData.xMax - curGuiData.xMin;

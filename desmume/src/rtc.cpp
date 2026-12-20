@@ -96,6 +96,10 @@ bool moviemode=false;
 
 DateTime rtcGetTime(void)
 {
+#ifdef QA_FIXED_RTC // verification builds (QA-FORK.md): the clock starts at 2009-01-01 and follows emulated frames, so runs repeat exactly
+	if(movieMode == MOVIEMODE_INACTIVE)
+		return DateTime(2009, 1, 1, 0, 0, 0).AddSeconds((u64)(560190<<1) * currFrameCounter / (u32)((560190<<1) * 59.8261));
+#endif
 	if(movieMode == MOVIEMODE_INACTIVE) {
 		return DateTime::get_Now().AddHours(rtcHourOverride);
 	}

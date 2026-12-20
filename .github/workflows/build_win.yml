@@ -20,11 +20,14 @@ jobs:
         run: |
           SET CL=-Wno-c++11-narrowing
           msbuild 'desmume/src/frontend/windows/DeSmuME.sln' /p:configuration="Release" /p:platform=x64 /p:CL_cgthreads=1 /p:CLToolExe=clang-cl.exe
+          msbuild 'desmume/src/frontend/headless/desmume-headless.vcxproj' /p:configuration="Release" /p:platform=x64 /p:CL_cgthreads=1 /p:CLToolExe=clang-cl.exe
           cmd /c desmume\src\frontend\windows\ci_postbuild.bat
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: desmume-win-x64
-          path: desmume/src/frontend/windows/__bins/*.exe
+          path: |
+            desmume/src/frontend/windows/__bins/*.exe
+            desmume/src/frontend/headless/bin/*.exe
 

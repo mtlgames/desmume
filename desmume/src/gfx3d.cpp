@@ -427,8 +427,10 @@ void gfx3d_reset()
 	max_polys = max_verts = 0;
 #endif
 
+#ifndef QA_HEADLESS // no 3D viewer there: zeroing its 13 MB only made them resident
 	memset(&viewer3D, 0, sizeof(Viewer3D_State));
-	
+#endif
+
 	gxf_hardware.reset();
 	
 	memset(&gfx3d, 0, sizeof(GFX3D));

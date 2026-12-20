@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- desmume-headless (main.cpp): the core, the Lua engine (Lua 5.1 linked in) and a console main; no window, display,
+     OpenGL, DirectX, sound or AGG. msbuild desmume-headless.vcxproj /p:Configuration=Release /p:Platform=x64 -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6C7B3A47-4B37-4D7A-9C52-2D1E5A1F0A11}</ProjectGuid>
+    <RootNamespace>desmume-headless</RootNamespace>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(MSBuildThisFileDirectory)bin\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)obj\</IntDir>
+    <TargetName>desmume-headless</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>..\..;..\..\libretro-common\include;..\..\lua;..\windows\zlib128;..\windows\defaultconfig;..\windows;..\windows\winpcap;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>QA_HEADLESS;_CRT_SECURE_NO_DEPRECATE;WIN32;HAVE_ZLIB_DEFLATE;HAVE_LIBZ;NOMINMAX;RELEASE;NDEBUG;ENABLE_SSE=1;ENABLE_SSE2=1;EXPERIMENTAL_WIFI_COMM=1;HAVE_JIT=1;HAVE_LUA=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>Full</Optimization>
+      <FloatingPointModel>Fast</FloatingPointModel>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <StringPooling>true</StringPooling>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalLibraryDirectories>..\windows\zlib128;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>zlib-vc8-x64.lib;winmm.lib;ws2_32.lib;shlwapi.lib;user32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <IgnoreSpecificDefaultLibraries>msvcrt.lib</IgnoreSpecificDefaultLibraries>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+    </Link>
+    <PreBuildEvent>
+      <!-- the Windows frontend's step (desmume.props): defaultconfig\scmrev.h, the version string; it writes relative to the cwd -->
+      <Command>cd /d "$(MSBuildThisFileDirectory)..\windows" &amp;&amp; "%windir%\system32\cscript" /nologo /E:JScript "defaultconfig\make_scmrev.h.js"</Command>
+    </PreBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="..\windows\mic-win.cpp;..\windows\winutil.cpp;..\..\filter\deposterize.cpp;..\..\filter\xbrz.cpp" />
+    <ClCompile Include="..\..\addons\*.cpp" />
+    <ClCompile Include="..\..\arm_instructions.cpp;..\..\armcpu.cpp;..\..\arm_jit.cpp;..\..\bios.cpp;..\..\cheatSystem.cpp;..\..\commandline.cpp;..\..\common.cpp;..\..\cp15.cpp;..\..\Database.cpp;..\..\debug.cpp;..\..\driver.cpp;..\..\emufile.cpp;..\..\encrypt.cpp;..\..\FIFO.cpp;..\..\firmware.cpp;..\..\gfx3d.cpp;..\..\GPU.cpp;..\..\lua-engine.cpp;..\..\matrix.cpp;..\..\mc.cpp;..\..\MMU.cpp;..\..\movie.cpp;..\..\NDSSystem.cpp;..\..\path.cpp;..\..\rasterize.cpp;..\..\readwrite.cpp;..\..\render3D.cpp;..\..\ROMReader.cpp;..\..\rtc.cpp;..\..\saves.cpp;..\..\slot1.cpp;..\..\slot2.cpp;..\..\SPU.cpp;..\..\texcache.cpp;..\..\thumb_instructions.cpp;..\..\version.cpp;..\..\wifi.cpp" />
+    <ClCompile Include="..\modules\ImageOut.cpp;..\modules\Disassembler.cpp" />
+    <ClCompile Include="..\..\utils\*.cpp;..\..\utils\colorspacehandler\colorspacehandler.cpp;..\..\utils\libfat\*.cpp;..\..\utils\tinyxml\*.cpp;..\..\utils\decrypt\*.cpp;..\..\utils\AsmJit\core\*.cpp;..\..\utils\AsmJit\x86\*.cpp" />
+    <ClCompile Include="..\..\metaspu\metaspu.cpp;..\..\metaspu\SndOut.cpp;..\..\metaspu\Timestretcher.cpp;..\..\metaspu\win32\ConfigSoundtouch.cpp;..\..\metaspu\SoundTouch\3dnow_win.cpp;..\..\metaspu\SoundTouch\AAFilter.cpp;..\..\metaspu\SoundTouch\cpu_detect_x86_win.cpp;..\..\metaspu\SoundTouch\FIFOSampleBuffer.cpp;..\..\metaspu\SoundTouch\FIRFilter.cpp;..\..\metaspu\SoundTouch\mmx_optimized.cpp;..\..\metaspu\SoundTouch\RateTransposer.cpp;..\..\metaspu\SoundTouch\SoundTouch.cpp;..\..\metaspu\SoundTouch\sse_optimized.cpp;..\..\metaspu\SoundTouch\TDStretch.cpp;..\..\metaspu\SoundTouch\WavFile.cpp" />
+    <ClCompile Include="..\..\lua\*.c" />
+    <ClCompile Include="..\..\libretro-common\compat\compat_fnmatch.c;..\..\libretro-common\compat\compat_getopt.c;..\..\libretro-common\compat\compat_posix_string.c;..\..\libretro-common\compat\compat_snprintf.c;..\..\libretro-common\compat\compat_strcasestr.c;..\..\libretro-common\compat\compat_strl.c;..\..\libretro-common\encodings\encoding_utf.c;..\..\libretro-common\features\features_cpu.c;..\..\libretro-common\file\archive_file.c;..\..\libretro-common\file\archive_file_zlib.c;..\..\libretro-common\file\file_path.c;..\..\libretro-common\file\nbio\nbio_stdio.c;..\..\libretro-common\file\retro_dirent.c;..\..\libretro-common\file\retro_stat.c;..\..\libretro-common\formats\bmp\rbmp_encode.c;..\..\libretro-common\formats\png\rpng.c;..\..\libretro-common\formats\png\rpng_encode.c;..\..\libretro-common\hash\rhash.c;..\..\libretro-common\lists\dir_list.c;..\..\libretro-common\lists\file_list.c;..\..\libretro-common\lists\string_list.c;..\..\libretro-common\rthreads\rsemaphore.c;..\..\libretro-common\rthreads\rthreads.c;..\..\libretro-common\streams\file_stream.c;..\..\libretro-common\streams\memory_stream.c" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

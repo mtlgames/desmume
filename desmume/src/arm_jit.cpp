@@ -4318,20 +4318,24 @@ void arm_jit_reset(bool enable, bool suppress_msg)
 
 #ifdef MAPPED_JIT_FUNCS
 
-		//these pointers are allocated by asmjit and need freeing
-		#define JITFREE(x)  for(int iii=0;iii<ARRAY_SIZE(x);iii++) if(x[iii]) AsmJit::MemoryManager::getGlobal()->free((void*)x[iii]);  memset(x,0,sizeof(x));
-			JITFREE(JIT.MAIN_MEM);
-			JITFREE(JIT.SWIRAM);
-			JITFREE(JIT.ARM9_ITCM);
-			JITFREE(JIT.ARM9_LCDC);
-			JITFREE(JIT.ARM9_BIOS);
-			JITFREE(JIT.ARM7_BIOS);
-			JITFREE(JIT.ARM7_ERAM);
-			JITFREE(JIT.ARM7_WIRAM);
-			JITFREE(JIT.ARM7_WRAM);
-		#undef JITFREE
-
-		memset(recompile_counts, 0, sizeof(recompile_counts));
+		// Clear only the entries of addresses arm_jit_compile counted (every non-zero entry has a count): walking
+		// and zeroing all of JIT (64 MB, sized for DSi RAM) made every page of it resident.
+		u64 *counts = (u64 *)recompile_counts; // one u64 = 256 bytes of (adr & 0x07FFFFFE)
+		for (u32 q = 0; q < sizeof(recompile_counts) / 8; q++)
+		{
+			if (!counts[q])
+				continue;
+			counts[q] = 0;
+			for (int proc = 0; proc < 2; proc++)
+				for (u32 adr = q << 8; adr < 0x10000000; adr += 0x08000000) // bit 27 is not in the count index
+					for (u32 a = adr; a < adr + 256; a += 2)
+						if (JIT_MAPPED(a, proc) && JIT_COMPILED_FUNC(a, proc))
+						{
+							//these pointers are allocated by asmjit and need freeing
+							AsmJit::MemoryManager::getGlobal()->free((void *)JIT_COMPILED_FUNC(a, proc));
+							JIT_COMPILED_FUNC(a, proc) = 0;
+						}
+		}
 		init_jit_mem();
 #else
 		for(int i=0; i<sizeof(recompile_counts)/8; i++)

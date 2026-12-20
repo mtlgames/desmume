@@ -3,6 +3,8 @@
 /desmume/src/frontend/windows/.libs
 /desmume/src/frontend/windows/.obj
 /desmume/src/frontend/windows/__bins
+/desmume/src/frontend/headless/bin
+/desmume/src/frontend/headless/obj
 /desmume/src/frontend/windows/*.tlog
 /desmume/src/frontend/windows/*.aps
 /desmume/src/frontend/windows/config.mak
