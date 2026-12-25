@@ -19,6 +19,8 @@ Existing flags that scripted runs want: `--disable-limiter`, `--jit-enable`, `--
   changes at the next frame.
 - `savestate.save(path)` / `savestate.load(path)` accept a file path as well as a slot number.
 - `gui.savepng(path[, "top"|"bottom"])` writes the screen straight to PNG.
+- `emu.skipframe()` requests the core's frame skip (drops frame n+1's 3D and frame n+2's 2D; no-op and returns
+  `false` while display capture is active), so `--lua` runs can skip unshot frames like the native driver.
 
 ## desmume-headless.exe
 
@@ -38,7 +40,8 @@ desmume-headless ROM --out DIR --lua SCRIPT [--saves DIR] [--timeout S] [--inter
   `final.png`, `log.txt` and states, then exits 0. It draws only the frames it shoots or saves (the core's frame
   skip, never while display capture is on), so long routes cost little more than the CPUs.
 - `--lua`: runs the script like `DeSmuME.exe --lua`, starting after the first frame as the GUI does;
-  `gui.savepng` reads the core's framebuffer. The script ends the run with `os.exit`. Every frame is drawn.
+  `gui.savepng` reads the core's framebuffer. The script ends the run with `os.exit`. Every frame is drawn unless
+  the script calls `emu.skipframe()`.
 - `--interp`: the interpreter instead of the JIT (exec hooks see every call).
 - Battery saves go to `--saves` (default `--out`); exit 0 ok, 2 error, 124 timeout.
 

@@ -1820,6 +1820,20 @@ DEFINE_LUA_FUNCTION(emu_redraw, "")
 	return 0;
 }
 
+DEFINE_LUA_FUNCTION(emu_skipframe, "")
+{
+	// Drop the 3D render at the end of frame n+1 and the 2D of frame n+2 (FrameSkipper);
+	// never while display capture is on (that writes VRAM). Same guard as frontend/headless/main.cpp.
+	if (!GPU->GetEngineMain()->GetIORegisterMap().DISPCAPCNT.CaptureEnable)
+	{
+		NDS_SkipNextFrame();
+		lua_pushboolean(L, 1);
+	}
+	else
+		lua_pushboolean(L, 0);
+	return 1;
+}
+
 
 
 DEFINE_LUA_FUNCTION(memory_readbyte, "address")
@@ -4908,6 +4922,7 @@ static const struct luaL_reg emulib [] =
 	{"emulateframefast", emu_emulateframefast},
 	{"emulateframeinvisible", emu_emulateframeinvisible},
 	{"redraw", emu_redraw},
+	{"skipframe", emu_skipframe},
 	{"framecount", emu_getframecount},
 	{"lagcount", emu_getlagcount},
 	{"lagged", emu_lagged},
